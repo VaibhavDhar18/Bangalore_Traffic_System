@@ -3,10 +3,20 @@ import { RefreshCw, AlertCircle, TrendingUp, Clock } from 'lucide-react';
 import { getTrafficFlow, getTrafficIncidents, getTrafficStats } from '../api';
 import TrafficMap from '../components/TrafficMap';
 import CongestionChart from '../components/CongestionChart';
+import HistoryChart from '../components/HistoryChart';
+import { formatDelay, formatLength, incidentLocation, timeAgo } from '../utils/format';
+
+const SEVERITY_STYLES = {
+  Major: 'bg-red-100 text-red-700',
+  Moderate: 'bg-orange-100 text-orange-700',
+  Minor: 'bg-yellow-100 text-yellow-800',
+  Closure: 'bg-gray-200 text-gray-700',
+};
 
 function DashboardPage() {
   const [flowData, setFlowData] = useState([]);
   const [incidents, setIncidents] = useState([]);
+  const [incidentCounts, setIncidentCounts] = useState({});
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState(new Date());
@@ -28,6 +38,7 @@ function DashboardPage() {
 
       if (incidentsRes.success) {
         setIncidents(incidentsRes.data || []);
+        setIncidentCounts(incidentsRes.byType || {});
       }
 
       if (statsRes.success) {
@@ -140,6 +151,7 @@ function DashboardPage() {
           {/* Charts */}
           <div className="lg:col-span-2 space-y-8">
             <CongestionChart flowData={flowData} />
+            <HistoryChart />
           </div>
 
           {/* Sidebar */}
@@ -184,21 +196,59 @@ function DashboardPage() {
                 <AlertCircle className="text-orange-500" size={24} />
                 Active Incidents
               </h3>
-              <div className="space-y-3">
+              {incidents.length > 0 && (
+                <div className="mb-3 text-xs text-gray-600">
+                  <div className="font-semibold text-gray-700 mb-1">
+                    {incidents.length} in Bangalore now · worst delays first
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(incidentCounts).map(([type, count]) => (
+                      <span key={type} className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200">
+                        {count} {type}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="space-y-3 text-left">
                 {incidents.length > 0 ? (
-                  incidents.slice(0, 5).map((incident, index) => (
-                    <div
-                      key={index}
-                      className="p-3 bg-orange-50 rounded-lg border border-orange-200"
-                    >
-                      <div className="font-semibold text-gray-900 text-sm mb-1">
-                        {incident.type}
+                  incidents.slice(0, 5).map((incident, index) => {
+                    const delay = formatDelay(incident.delaySeconds);
+                    const length = formatLength(incident.lengthMeters);
+                    const since = timeAgo(incident.startTime);
+                    return (
+                      <div
+                        key={incident.id || index}
+                        className="p-3 bg-orange-50 rounded-lg border border-orange-200"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-gray-900 text-sm">
+                            {incident.type === 'Road Closed' || incident.description === incident.type
+                              ? incident.type
+                              : `${incident.type}: ${incident.description}`}
+                          </div>
+                          {incident.severity && incident.severity !== 'Unknown' && (
+                            <span
+                              className={`shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                                SEVERITY_STYLES[incident.severity] || 'bg-gray-100 text-gray-700'
+                              }`}
+                            >
+                              {incident.severity}
+                            </span>
+                          )}
+                        </div>
+                        {incidentLocation(incident) && (
+                          <div className="text-xs text-gray-700 mt-1">{incidentLocation(incident)}</div>
+                        )}
+                        <div className="text-xs text-gray-500 mt-1 flex flex-wrap gap-x-2">
+                          {delay && <span className="font-semibold text-red-600">{delay} delay</span>}
+                          {length && <span>{length}</span>}
+                          {incident.roadNumbers?.length > 0 && <span>{incident.roadNumbers.join(' / ')}</span>}
+                          {since && <span>since {since}</span>}
+                        </div>
                       </div>
-                      <div className="text-xs text-gray-600">
-                        {incident.description}
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <div className="text-center py-4 text-gray-500">
                     No active incidents

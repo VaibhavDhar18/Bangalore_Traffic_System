@@ -15,19 +15,26 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from plate_crops import save_plate_crop
+from progress import write_progress
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Render video with car and plate overlays")
     parser.add_argument("--video", type=str, required=True, help="Input video path")
     parser.add_argument("--csv", type=str, default="test_interpolated.csv", help="Interpolated CSV path")
     parser.add_argument("--output", type=str, default="out.mp4", help="Output video path")
+    parser.add_argument("--progress-file", type=str, default="", help="Optional JSON file to report progress to")
     return parser.parse_args()
 
 
-def reencode_for_browser(input_path: str, output_path: str) -> bool:
+def reencode_for_browser(input_path: str, output_path: str, video_seconds: float = 0,
+                         ffmpeg_progress_path: str = "") -> bool:
     """
     Re-encode video to H.264 using ffmpeg for browser compatibility.
     Returns True if successful, False if ffmpeg not available.
+    The time limit allows 10 minutes per minute of video (minimum 10 minutes),
+    so long videos can finish while a hung ffmpeg is still stopped eventually.
     """
     import os
     # Check if ffmpeg exists
@@ -123,11 +130,16 @@ def reencode_for_browser(input_path: str, output_path: str) -> bool:
             "-b:a", "128k",
             "-movflags", "+faststart",  # Enable streaming
             "-y",  # Overwrite output
-            output_path
         ]
+        if ffmpeg_progress_path:
+            # ffmpeg appends "frame=N" lines here; the backend turns them into a percentage
+            cmd += ["-progress", ffmpeg_progress_path, "-nostats"]
+        cmd.append(output_path)
+        timeout_s = max(600, int(video_seconds * 10))
         print(f"[INFO] Running: {' '.join(cmd)}")
+        print(f"[INFO] Re-encode time limit: {timeout_s / 60:.0f} min (video is {video_seconds / 60:.1f} min)")
         sys.stdout.flush()
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
         if result.returncode == 0:
             print(f"[INFO] ✓ Successfully re-encoded video to browser-compatible H.264")
             sys.stdout.flush()
@@ -146,7 +158,7 @@ def reencode_for_browser(input_path: str, output_path: str) -> bool:
         print(f"[ERROR] Please ensure ffmpeg is installed and accessible.")
         return False
     except subprocess.TimeoutExpired:
-        print(f"[ERROR] ffmpeg re-encoding timed out after 10 minutes")
+        print(f"[ERROR] ffmpeg re-encoding timed out after {timeout_s / 60:.0f} minutes")
         return False
     except Exception as e:
         print(f"[ERROR] ffmpeg re-encoding error: {e}")
@@ -189,6 +201,8 @@ def main():
     fps = cap.get(cv2.CAP_PROP_FPS)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    video_seconds = frame_count / fps if fps and frame_count > 0 else 0
     out = cv2.VideoWriter(args.output, fourcc, fps, (width, height))
     
     if not out.isOpened():
@@ -235,6 +249,10 @@ def main():
         bbox_str = best_plate["license_plate_bbox"].replace("[ ", "[").replace("   ", " ").replace("  ", " ").replace(" ", ",")
         x1, y1, x2, y2 = ast.literal_eval(bbox_str)
 
+        # Small plate image for the website's plates table
+        save_plate_crop(frame, (x1, y1, x2, y2),
+                        str(Path(args.output).parent / "plates" / f"car_{int(car_id)}.jpg"))
+
         # Crop and resize license plate
         license_crop = frame[int(y1) : int(y2), int(x1) : int(x2), :]
         if license_crop.size > 0:
@@ -254,6 +272,8 @@ def main():
         frame_nmr += 1
         if not ret:
             break
+        if frame_nmr % 30 == 0:
+            write_progress(args.progress_file, "render", (frame_nmr / frame_count) * 100 if frame_count > 0 else 0)
         df_ = results[results["frame_nmr"] == frame_nmr]
         for row_indx in range(len(df_)):
             car_x1, car_y1, car_x2, car_y2 = ast.literal_eval(
@@ -345,7 +365,13 @@ def main():
         print(f"[INFO] Moving {args.output} to {temp_output}")
         shutil.move(args.output, temp_output)
         print(f"[INFO] Calling reencode_for_browser...")
-        if reencode_for_browser(temp_output, args.output):
+        ffmpeg_progress = ""
+        if args.progress_file:
+            ffmpeg_progress = str(Path(args.progress_file).with_name("ffmpeg_progress.txt"))
+            Path(ffmpeg_progress).unlink(missing_ok=True)
+            write_progress(args.progress_file, "encode", 0, total_frames=int(frame_count),
+                           ffmpeg_progress=ffmpeg_progress)
+        if reencode_for_browser(temp_output, args.output, video_seconds, ffmpeg_progress):
             # Re-encoding succeeded, remove temp file
             print(f"[INFO] Re-encoding succeeded, cleaning up temp file")
             Path(temp_output).unlink(missing_ok=True)

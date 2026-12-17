@@ -41,62 +41,30 @@ def parse_args():
     parser.add_argument("--min-plate-confidence", type=float, default=0.25, help="Min conf to OCR plate (lowered for better detection)")
     parser.add_argument("--detection-size", type=int, default=960, help="Image size for detection (960=balanced speed/accuracy)")
     parser.add_argument("--output-csv", type=str, default="test.csv", help="Output CSV path")
+    parser.add_argument("--progress-file", type=str, default="", help="Optional JSON file to report progress to")
     return parser.parse_args()
 
 
-# OCR helpers
-dict_char_to_int = {"O": "0", "I": "1", "J": "3", "A": "4", "G": "6", "S": "5"}
-dict_int_to_char = {"0": "O", "1": "I", "3": "J", "4": "A", "6": "G", "5": "S"}
-
-
-def license_complies_format(text: str) -> bool:
-    # Allow 6-8 characters (more flexible)
-    if len(text) < 6 or len(text) > 8:
-        return False
-    
-    # Check if it has at least 2 letters and 2 numbers (basic validation)
-    has_letters = sum(1 for c in text if c.isalpha()) >= 2
-    has_numbers = sum(1 for c in text if c.isdigit()) >= 2
-    
-    # For 7-character plates, use strict format
-    if len(text) == 7:
-        valid_char = lambda ch: (ch.isupper() or ch in dict_int_to_char)
-        valid_num = lambda ch: (ch.isdigit() or ch in dict_char_to_int)
-        return (
-            valid_char(text[0])
-            and valid_char(text[1])
-            and valid_num(text[2])
-            and valid_num(text[3])
-            and valid_char(text[4])
-            and valid_char(text[5])
-            and valid_char(text[6])
-        )
-    
-    # For other lengths, just check it has letters and numbers
-    return has_letters and has_numbers
-
-
-def format_license(text: str) -> str:
-    # Only format if it's 7 characters (standard format)
-    if len(text) != 7:
-        return text.upper()
-    
-    mapping = {0: dict_int_to_char, 1: dict_int_to_char, 4: dict_int_to_char, 5: dict_int_to_char, 6: dict_int_to_char,
-               2: dict_char_to_int, 3: dict_char_to_int}
-    lp = ""
-    for j in range(7):
-        ch = text[j]
-        lp += mapping.get(j, {}).get(ch, ch)
-    return lp
+# OCR helpers: Indian (KA01AB1234, BH series) and UK plate formats, see plate_format.py.
+# normalize_plate() also strips punctuation, so stray commas (e.g. "F4,4CQ") can no
+# longer break the hand-written CSV below.
+from plate_format import normalize_plate
+from progress import write_progress
 
 
 def read_license_plate(reader, license_plate_crop):
     detections = reader.readtext(license_plate_crop)
-    for detection in detections:
-        _, text, score = detection
-        text = text.upper().replace(" ", "")
-        if license_complies_format(text):
-            return format_license(text), score
+    # Single lines first, as before
+    for _, text, score in detections:
+        plate, _region = normalize_plate(text)
+        if plate:
+            return plate, score
+    # Two-line plates (common on Indian bikes/autos): join lines top-to-bottom
+    if len(detections) > 1:
+        ordered = sorted(detections, key=lambda d: (min(p[1] for p in d[0]), min(p[0] for p in d[0])))
+        plate, _region = normalize_plate("".join(text for _, text, _ in ordered))
+        if plate:
+            return plate, float(np.mean([score for _, _, score in ordered]))
     return None, None
 
 
@@ -184,6 +152,12 @@ def main():
             continue
 
         processed_count += 1
+        if processed_count % 10 == 0:
+            write_progress(
+                args.progress_file, "detect",
+                (frame_nmr / total_frames) * 100 if total_frames else 0,
+                plates=plates_detected,
+            )
         if processed_count % 20 == 0:
             elapsed = time.time() - start_time
             progress = (frame_nmr / total_frames) * 100 if total_frames else 0

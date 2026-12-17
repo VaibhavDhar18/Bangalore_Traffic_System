@@ -53,12 +53,12 @@ export default function AboutPage() {
             <div className="p-6 bg-purple-50 rounded-xl border border-purple-200">
               <div className="flex items-center gap-3 mb-4">
                 <Brain className="text-purple-600" size={28} />
-                <h3 className="text-xl font-bold text-gray-900">AI Predictions</h3>
+                <h3 className="text-xl font-bold text-gray-900">Congestion Predictions</h3>
               </div>
               <p className="text-gray-700">
-                Our machine learning model predicts congestion reduction percentages
-                based on the number of vehicles replaced by public transport. The model
-                is trained on historical traffic patterns.
+                Estimates how much peak-hour congestion drops when private vehicles are
+                replaced by public transport, using the BPR volume-delay function from
+                traffic engineering with each road&apos;s capacity and peak traffic.
               </p>
             </div>
 
@@ -112,9 +112,9 @@ export default function AboutPage() {
               <h3 className="font-bold text-gray-900 mb-3 text-lg">Backend</h3>
               <ul className="space-y-2 text-gray-700">
                 <li>• Python Flask API</li>
-                <li>• Scikit-learn ML models</li>
+                <li>• YOLOv8 + EasyOCR (PyTorch)</li>
                 <li>• TomTom Traffic API</li>
-                <li>• Joblib model persistence</li>
+                <li>• BPR traffic model, SQLite history</li>
               </ul>
             </div>
           </div>

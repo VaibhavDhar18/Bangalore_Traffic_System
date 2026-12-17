@@ -78,18 +78,39 @@ export const detectVehiclesInRegion = async (file, polygonPoints) => {
 };
 
 // License plate video processing upload
-export const uploadLprVideo = async (file) => {
+export const uploadLprVideo = async (file, onUploadPercent) => {
   const formData = new FormData();
   formData.append('video', file);
   const response = await api.post('/lpr/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 120000, // quick response; processing happens in background
+    timeout: 600000, // large videos take a while to upload; processing then runs in background
+    onUploadProgress: (e) => {
+      if (onUploadPercent && e.total) onUploadPercent(Math.round((e.loaded / e.total) * 100));
+    },
   });
   return response.data;
 };
 
 export const getLprStatus = async (jobId) => {
   const response = await api.get(`/lpr/status/${jobId}`);
+  return response.data;
+};
+
+export const getLprPlates = async (jobId) => {
+  // First load of an older job may need to cut plate images out of the video
+  const response = await api.get(`/lpr/plates/${jobId}`, { timeout: 180000 });
+  return response.data;
+};
+
+// Model insights for the prediction page
+export const getModelMetrics = async (road) => {
+  const response = await api.get('/model-metrics', { params: road ? { road } : {} });
+  return response.data;
+};
+
+// Stored TomTom readings, averaged by hour of day
+export const getTrafficHistory = async (days = 7, road = '') => {
+  const response = await api.get('/traffic/history', { params: { days, ...(road ? { road } : {}) } });
   return response.data;
 };
 

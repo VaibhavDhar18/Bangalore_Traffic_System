@@ -34,3 +34,5 @@ backend/models/
 # Logs / misc
 *.log
 .DS_Store
+backend/lpr_jobs/
+*.db

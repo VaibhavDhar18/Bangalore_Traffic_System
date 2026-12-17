@@ -9,5 +9,5 @@ pandas==2.1.4
 ultralytics==8.3.44
 opencv-python==4.9.0.80
 easyocr==1.7.1
-sort-tracker
+# SORT tracker is bundled in lpr/sort/ (no pip package needed)
 imageio-ffmpeg==0.5.1

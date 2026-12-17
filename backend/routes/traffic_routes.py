@@ -1,6 +1,11 @@
 from flask import Blueprint, jsonify, request
 import requests
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from utils import traffic_history
 
 traffic_bp = Blueprint('traffic', __name__)
 
@@ -27,71 +32,75 @@ BANGALORE_ROADS = [
     {'name': 'Marathahalli Bridge', 'lat': 12.9591, 'lon': 77.6974}
 ]
 
+FLOW_URL = f"{TOMTOM_BASE_URL}/traffic/services/4/flowSegmentData/absolute/10/json"
+CACHE_SECONDS = 60
+
+_flow_cache = {'time': 0.0, 'data': None}
+_flow_lock = threading.Lock()
+
+
+def _fetch_road(road):
+    """One TomTom flow request for one road; returns a row or None."""
+    params = {'key': TOMTOM_API_KEY, 'point': f"{road['lat']},{road['lon']}", 'unit': 'KMPH'}
+    try:
+        response = requests.get(FLOW_URL, params=params, timeout=10)
+    except requests.exceptions.RequestException:
+        return None
+    if response.status_code != 200:
+        return None
+    segment = response.json().get('flowSegmentData')
+    if not segment:
+        return None
+
+    current_speed = segment.get('currentSpeed', 0)
+    free_flow_speed = segment.get('freeFlowSpeed', 50)
+    confidence = segment.get('confidence', 0.5)
+
+    # Calculate congestion level
+    speed_ratio = current_speed / free_flow_speed if free_flow_speed > 0 else 1
+
+    if speed_ratio > 0.7:
+        congestion, color = 'low', '#4ade80'      # green
+    elif speed_ratio > 0.4:
+        congestion, color = 'medium', '#fbbf24'   # yellow
+    else:
+        congestion, color = 'high', '#ef4444'     # red
+
+    return {
+        'road': road['name'],
+        'coordinates': {'lat': road['lat'], 'lon': road['lon']},
+        'currentSpeed': round(current_speed, 1),
+        'freeFlowSpeed': round(free_flow_speed, 1),
+        'speedRatio': round(speed_ratio, 2),
+        'congestionLevel': congestion,
+        'color': color,
+        'confidence': round(confidence, 2)
+    }
+
+
+def fetch_flow_data(max_age=CACHE_SECONDS):
+    """
+    Flow data for all monitored roads. The 10 TomTom requests run in parallel,
+    and results are cached so the dashboard's flow + stats calls (and the
+    history collector) share one fetch.
+    """
+    with _flow_lock:
+        if _flow_cache['data'] is not None and time.time() - _flow_cache['time'] < max_age:
+            return _flow_cache['data']
+        with ThreadPoolExecutor(max_workers=len(BANGALORE_ROADS)) as pool:
+            rows = [r for r in pool.map(_fetch_road, BANGALORE_ROADS) if r]
+        # Most congested first (lowest share of free-flow speed)
+        rows.sort(key=lambda x: x['speedRatio'])
+        if rows:  # don't cache a total failure
+            _flow_cache.update(time=time.time(), data=rows)
+        return rows
+
+
 @traffic_bp.route('/flow', methods=['GET'])
 def get_traffic_flow():
     """Get real-time traffic flow data for Bangalore"""
     try:
-        # Get bounding box for Bangalore
-        # Southwest corner to Northeast corner
-        bbox = "77.4600,12.8340,77.7850,13.1400"
-        
-        url = f"{TOMTOM_BASE_URL}/traffic/services/4/flowSegmentData/absolute/10/json"
-        
-        flow_data = []
-        
-        # Get flow data for major roads
-        for road in BANGALORE_ROADS:
-            params = {
-                'key': TOMTOM_API_KEY,
-                'point': f"{road['lat']},{road['lon']}",
-                'unit': 'KMPH'
-            }
-            
-            response = requests.get(url, params=params, timeout=10)
-            
-            if response.status_code == 200:
-                data = response.json()
-                
-                if 'flowSegmentData' in data:
-                    segment = data['flowSegmentData']
-                    
-                    current_speed = segment.get('currentSpeed', 0)
-                    free_flow_speed = segment.get('freeFlowSpeed', 50)
-                    confidence = segment.get('confidence', 0.5)
-                    
-                    # Calculate congestion level
-                    if free_flow_speed > 0:
-                        speed_ratio = current_speed / free_flow_speed
-                    else:
-                        speed_ratio = 1
-                    
-                    if speed_ratio > 0.7:
-                        congestion = 'low'
-                        color = '#4ade80'  # green
-                    elif speed_ratio > 0.4:
-                        congestion = 'medium'
-                        color = '#fbbf24'  # yellow
-                    else:
-                        congestion = 'high'
-                        color = '#ef4444'  # red
-                    
-                    flow_data.append({
-                        'road': road['name'],
-                        'coordinates': {
-                            'lat': road['lat'],
-                            'lon': road['lon']
-                        },
-                        'currentSpeed': round(current_speed, 1),
-                        'freeFlowSpeed': round(free_flow_speed, 1),
-                        'speedRatio': round(speed_ratio, 2),
-                        'congestionLevel': congestion,
-                        'color': color,
-                        'confidence': round(confidence, 2)
-                    })
-        
-        # Sort by congestion (highest first)
-        flow_data.sort(key=lambda x: x['currentSpeed'])
-        
+        flow_data = fetch_flow_data()
         return jsonify({
             'success': True,
             'timestamp': request.args.get('timestamp', ''),
@@ -99,18 +108,26 @@ def get_traffic_flow():
             'totalRoads': len(flow_data),
             'data': flow_data
         })
-    
-    except requests.exceptions.Timeout:
-        return jsonify({
-            'success': False,
-            'error': 'TomTom API timeout'
-        }), 504
-    
     except Exception as e:
         return jsonify({
             'success': False,
             'error': str(e)
         }), 500
+
+
+@traffic_bp.route('/history', methods=['GET'])
+def get_traffic_history():
+    """Stored readings averaged by hour of day (optionally for one road)."""
+    try:
+        days = max(1, min(int(request.args.get('days', 7)), 90))
+        road = request.args.get('road', '').strip() or None
+        return jsonify({'success': True, **traffic_history.hourly_profile(days=days, road=road)})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# TomTom magnitudeOfDelay: 0 unknown, 1 minor, 2 moderate, 3 major, 4 undefined (used for closures)
+SEVERITY_LABELS = {0: 'Unknown', 1: 'Minor', 2: 'Moderate', 3: 'Major', 4: 'Closure'}
+
 
 @traffic_bp.route('/incidents', methods=['GET'])
 def get_traffic_incidents():
@@ -124,7 +141,8 @@ def get_traffic_incidents():
         params = {
             'key': TOMTOM_API_KEY,
             'bbox': bbox,
-            'fields': '{incidents{type,geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay,events{description,code,iconCategory},startTime,endTime}}}',
+            'fields': '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,'
+                      'events{description,code,iconCategory},startTime,endTime,from,to,length,delay,roadNumbers}}}',
             'language': 'en-GB',
             'categoryFilter': '0,1,2,3,4,5,6,7,8,9,10,11,14',
             'timeValidityFilter': 'present'
@@ -176,21 +194,37 @@ def get_traffic_incidents():
                     
                     incident_type = incident_types.get(icon_category, 'Other')
                     
+                    magnitude = props.get('magnitudeOfDelay', 0) or 0
                     incidents.append({
-                        'id': incident.get('id', ''),
+                        'id': props.get('id') or incident.get('id', ''),
                         'type': incident_type,
                         'description': description,
                         'coordinates': incident_coords,
-                        'magnitudeOfDelay': props.get('magnitudeOfDelay', 0),
+                        'magnitudeOfDelay': magnitude,
+                        'severity': SEVERITY_LABELS.get(magnitude, 'Unknown'),
                         'iconCategory': icon_category,
-                        'startTime': props.get('startTime', ''),
-                        'endTime': props.get('endTime', '')
+                        'startTime': props.get('startTime') or '',
+                        'endTime': props.get('endTime') or '',
+                        'from': props.get('from') or '',
+                        'to': props.get('to') or '',
+                        'roadNumbers': props.get('roadNumbers') or [],
+                        'lengthMeters': round(props.get('length') or 0),
+                        'delaySeconds': round(props.get('delay') or 0),
                     })
-            
+
+            # Biggest live impact first: longest delay (jams), then severity, then length.
+            # Most incidents are long-running road closures with no delay value, so they come after.
+            incidents.sort(key=lambda i: (i['delaySeconds'], i['magnitudeOfDelay'], i['lengthMeters']),
+                           reverse=True)
+            by_type = {}
+            for i in incidents:
+                by_type[i['type']] = by_type.get(i['type'], 0) + 1
+
             return jsonify({
                 'success': True,
                 'timestamp': request.args.get('timestamp', ''),
                 'totalIncidents': len(incidents),
+                'byType': dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
                 'data': incidents
             })
         else:
@@ -215,33 +249,26 @@ def get_traffic_incidents():
 def get_traffic_stats():
     """Get aggregated traffic statistics"""
     try:
-        # This would call the flow endpoint internally
-        flow_response = get_traffic_flow()
-        flow_data = flow_response.get_json()
-        
-        if flow_data.get('success'):
-            roads = flow_data.get('data', [])
-            
-            high_congestion = len([r for r in roads if r['congestionLevel'] == 'high'])
-            medium_congestion = len([r for r in roads if r['congestionLevel'] == 'medium'])
-            low_congestion = len([r for r in roads if r['congestionLevel'] == 'low'])
-            
-            avg_speed = sum(r['currentSpeed'] for r in roads) / len(roads) if roads else 0
-            
-            return jsonify({
-                'success': True,
-                'stats': {
-                    'totalRoads': len(roads),
-                    'highCongestion': high_congestion,
-                    'mediumCongestion': medium_congestion,
-                    'lowCongestion': low_congestion,
-                    'averageSpeed': round(avg_speed, 1),
-                    'topCongestedRoads': roads[:5]
-                }
-            })
-        else:
-            return flow_response
-    
+        roads = fetch_flow_data()
+
+        high_congestion = len([r for r in roads if r['congestionLevel'] == 'high'])
+        medium_congestion = len([r for r in roads if r['congestionLevel'] == 'medium'])
+        low_congestion = len([r for r in roads if r['congestionLevel'] == 'low'])
+
+        avg_speed = sum(r['currentSpeed'] for r in roads) / len(roads) if roads else 0
+
+        return jsonify({
+            'success': True,
+            'stats': {
+                'totalRoads': len(roads),
+                'highCongestion': high_congestion,
+                'mediumCongestion': medium_congestion,
+                'lowCongestion': low_congestion,
+                'averageSpeed': round(avg_speed, 1),
+                'topCongestedRoads': roads[:5]
+            }
+        })
+
     except Exception as e:
         return jsonify({
             'success': False,

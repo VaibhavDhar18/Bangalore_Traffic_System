@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import HomePage from './pages/HomePage';
 import DashboardPage from './pages/DashboardPage';
@@ -8,9 +8,28 @@ import YoloDetectionPage from './pages/YoloDetectionPage';
 import PlateVideoPage from './pages/PlateVideoPage';
 import './App.css';
 
+const PAGES = ['home', 'dashboard', 'prediction', 'yolo', 'plateVideo', 'about'];
+const pageFromHash = () => {
+  const page = window.location.hash.replace('#', '');
+  return PAGES.includes(page) ? page : 'home';
+};
+
 function App() {
-  const [currentPage, setCurrentPage] = useState('home');
+  // The page lives in the URL (#dashboard, #plateVideo, ...) so a refresh stays on it
+  const [currentPage, setPage] = useState(pageFromHash);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const setCurrentPage = (page) => {
+    window.location.hash = page === 'home' ? '' : page;
+    setPage(page);
+  };
+
+  // Browser back/forward buttons
+  useEffect(() => {
+    const onHashChange = () => setPage(pageFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const renderPage = () => {
     switch (currentPage) {
@@ -190,7 +209,7 @@ function App() {
         <div className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
           <div className="text-center">
             <p className="text-sm">
-              © 2024 Bangalore Traffic Analysis System. Powered by TomTom API & ML.
+              © 2025 Bangalore Traffic Analysis System. Powered by TomTom API & ML.
             </p>
           </div>
         </div>

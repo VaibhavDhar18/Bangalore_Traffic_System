@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TrendingDown, AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import { predictCongestion } from '../api';
+import ModelInsights from '../components/ModelInsights';
 
 function PredictionPage() {
   const [road, setRoad] = useState('');
@@ -108,7 +109,7 @@ function PredictionPage() {
                 ))}
               </select>
               <p className="mt-2 text-sm text-gray-500">
-                Or type a custom road name above
+                Choose one of the 10 monitored Bangalore roads
               </p>
             </div>
 
@@ -189,9 +190,9 @@ function PredictionPage() {
                 </span>
               </div>
 
-              <div className="flex justify-between items-center py-3">
+              <div className="flex justify-between items-center py-3 border-b border-gray-300">
                 <span className="text-gray-700 font-semibold">
-                  Predicted Reduction:
+                  Congestion Reduction (peak hour):
                 </span>
                 <span
                   className={`text-4xl font-bold ${getResultColor(
@@ -200,6 +201,23 @@ function PredictionPage() {
                 >
                   {result.predicted_reduction}%
                 </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-center">
+                <div className="bg-white rounded-lg border border-gray-200 p-3">
+                  <div className="text-xl font-bold text-gray-900">{result.travel_time_reduction}%</div>
+                  <div className="text-xs text-gray-600">shorter total travel time</div>
+                </div>
+                <div className="bg-white rounded-lg border border-gray-200 p-3">
+                  <div className="text-xl font-bold text-gray-900">{result.buses_added}</div>
+                  <div className="text-xs text-gray-600">buses needed to carry those people</div>
+                </div>
+                <div className="bg-white rounded-lg border border-gray-200 p-3">
+                  <div className="text-xl font-bold text-gray-900">
+                    {result.vc_before} → {result.vc_after}
+                  </div>
+                  <div className="text-xs text-gray-600">volume / capacity ratio</div>
+                </div>
               </div>
 
               <div className="mt-6 p-4 bg-white rounded-lg border border-gray-200">
@@ -218,11 +236,13 @@ function PredictionPage() {
             How it works
           </h3>
           <p className="text-blue-800 text-sm">
-            Our machine learning model analyzes the impact of replacing private vehicles
-            with public transport. The model considers road capacity, current traffic
-            patterns, and vehicle density to predict congestion reduction percentage.
+            The estimate uses the BPR volume-delay function from traffic engineering. It takes each
+            road&apos;s capacity and peak traffic, removes the private vehicles you enter, adds the buses
+            needed to carry those people, and calculates how much the peak-hour congestion delay drops.
           </p>
         </div>
+
+        <ModelInsights road={road} />
       </div>
     </div>
   );

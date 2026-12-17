@@ -2,6 +2,29 @@ import { useEffect, useRef } from 'react';
 import tt from '@tomtom-international/web-sdk-maps';
 import '@tomtom-international/web-sdk-maps/dist/maps.css';
 import { TOMTOM_API_KEY, BANGALORE_CENTER } from '../config';
+import { formatDelay, formatLength, incidentLocation, timeAgo } from '../utils/format';
+
+// Street names come from TomTom; escape them before putting them in popup HTML
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// The map positions a marker by setting `transform` on its element, so the hover
+// enlargement must go on an inner element; scaling the outer one would overwrite
+// the position and make the marker jump to the map's top-left corner.
+function markerElement(inner, hoverScale) {
+  const el = document.createElement('div');
+  el.style.cursor = 'pointer';
+  inner.style.transition = 'transform 0.2s';
+  el.appendChild(inner);
+  el.addEventListener('mouseenter', () => {
+    inner.style.transform = `scale(${hoverScale})`;
+  });
+  el.addEventListener('mouseleave', () => {
+    inner.style.transform = '';
+  });
+  return el;
+}
 
 function TrafficMap({ flowData, incidents }) {
   const mapElement = useRef(null);
@@ -72,23 +95,15 @@ function TrafficMap({ flowData, incidents }) {
     if (mapInstance.current && flowData && flowData.length > 0) {
       flowData.forEach((road) => {
         try {
-          const el = document.createElement('div');
-          el.className = 'custom-marker';
-          el.style.width = '16px';
-          el.style.height = '16px';
-          el.style.borderRadius = '50%';
-          el.style.backgroundColor = road.color;
-          el.style.border = '3px solid white';
-          el.style.boxShadow = '0 2px 6px rgba(0,0,0,0.4)';
-          el.style.cursor = 'pointer';
-          el.style.transition = 'transform 0.2s';
-
-          el.addEventListener('mouseenter', () => {
-            el.style.transform = 'scale(1.3)';
-          });
-          el.addEventListener('mouseleave', () => {
-            el.style.transform = 'scale(1)';
-          });
+          const dot = document.createElement('div');
+          dot.className = 'custom-marker';
+          dot.style.width = '16px';
+          dot.style.height = '16px';
+          dot.style.borderRadius = '50%';
+          dot.style.backgroundColor = road.color;
+          dot.style.border = '3px solid white';
+          dot.style.boxShadow = '0 2px 6px rgba(0,0,0,0.4)';
+          const el = markerElement(dot, 1.3);
 
           const popup = new tt.Popup({ 
             offset: 25,
@@ -132,31 +147,30 @@ function TrafficMap({ flowData, incidents }) {
     if (mapInstance.current && incidents && incidents.length > 0) {
       incidents.slice(0, 15).forEach((incident) => {
         try {
-          const el = document.createElement('div');
-          el.innerHTML = '⚠️';
-          el.style.fontSize = '22px';
-          el.style.cursor = 'pointer';
-          el.style.filter = 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))';
-          el.style.transition = 'transform 0.2s';
-
-          el.addEventListener('mouseenter', () => {
-            el.style.transform = 'scale(1.2)';
-          });
-          el.addEventListener('mouseleave', () => {
-            el.style.transform = 'scale(1)';
-          });
+          const icon = document.createElement('div');
+          icon.textContent = '⚠️';
+          icon.style.fontSize = '22px';
+          icon.style.lineHeight = '1';
+          icon.style.filter = 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))';
+          const el = markerElement(icon, 1.2);
 
           const popup = new tt.Popup({ 
             offset: 25,
             closeButton: true,
             closeOnClick: false
           }).setHTML(`
-            <div style="padding: 10px; min-width: 200px; font-family: Arial, sans-serif;">
+            <div style="padding: 10px; min-width: 200px; max-width: 260px; font-family: Arial, sans-serif;">
               <div style="font-weight: bold; color: #f59e0b; font-size: 15px; margin-bottom: 8px; border-bottom: 2px solid #f59e0b; padding-bottom: 5px;">
-                ⚠️ ${incident.type}
+                ⚠️ ${escapeHtml(incident.type)}
               </div>
               <div style="margin-top: 8px; color: #4b5563; font-size: 12px; line-height: 1.5;">
-                ${incident.description}
+                ${incident.description !== incident.type ? `<div>${escapeHtml(incident.description)}</div>` : ''}
+                ${incidentLocation(incident) ? `<div style="color:#1f2937;font-weight:600;">${escapeHtml(incidentLocation(incident))}</div>` : ''}
+                ${[
+                  formatDelay(incident.delaySeconds) && `<span style="color:#dc2626;font-weight:bold;">${formatDelay(incident.delaySeconds)} delay</span>`,
+                  formatLength(incident.lengthMeters),
+                  incident.startTime && `since ${timeAgo(incident.startTime)}`,
+                ].filter(Boolean).join(' · ')}
               </div>
             </div>
           `);

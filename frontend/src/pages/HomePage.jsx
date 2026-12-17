@@ -66,10 +66,10 @@ function HomePage({ setCurrentPage }) {
               <Brain className="text-purple-600" size={32} />
             </div>
             <h3 className="text-2xl font-bold text-gray-900 mb-3">
-              AI Congestion Prediction
+              Congestion Prediction
             </h3>
             <p className="text-gray-600 mb-4">
-              Predict congestion reduction using machine learning. See the impact
+              Estimate congestion reduction with a traffic-engineering model. See the impact
               of replacing private vehicles with public transport.
             </p>
             <div className="text-purple-600 font-semibold flex items-center gap-2">
